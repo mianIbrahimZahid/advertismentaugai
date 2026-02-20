@@ -3,6 +3,8 @@ import connectDB from '@/lib/mongodb';
 import Admin from '@/models/Admin';
 import { verifyToken } from '@/lib/jwt';
 
+export const dynamic = 'force-dynamic';
+
 export async function GET(request) {
   try {
     const token = request.cookies.get('adminToken')?.value;

@@ -4,6 +4,8 @@ import AdAccount from '@/models/AdAccount';
 import { encrypt } from '@/lib/encryption';
 import { parseAndValidateOAuthState } from '@/lib/oauthState.js';
 
+export const dynamic = 'force-dynamic';
+
 // Handle TikTok Ads OAuth callback
 export async function GET(request) {
   try {

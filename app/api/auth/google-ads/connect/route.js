@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { verifyToken } from '@/lib/jwt';
 import { createOAuthState } from '@/lib/oauthState.js';
 
+export const dynamic = 'force-dynamic';
+
 // Initiate Google Ads OAuth flow for user
 export async function GET(request) {
   try {
