@@ -31,12 +31,13 @@ export async function GET(request) {
       );
     }
 
-    // Exchange authorization code for tokens
+    // Exchange authorization code for access token (Graph API v24.0)
     const appId = process.env.META_ADS_APP_ID;
     const appSecret = process.env.META_ADS_APP_SECRET;
     const redirectUri = process.env.META_ADS_REDIRECT_URI;
+    const apiVersion = process.env.META_ADS_API_VERSION || 'v24.0';
 
-    const tokenUrl = new URL('https://graph.facebook.com/v19.0/oauth/access_token');
+    const tokenUrl = new URL(`https://graph.facebook.com/${apiVersion}/oauth/access_token`);
     tokenUrl.searchParams.set('client_id', appId);
     tokenUrl.searchParams.set('client_secret', appSecret);
     tokenUrl.searchParams.set('redirect_uri', redirectUri);
@@ -52,9 +53,9 @@ export async function GET(request) {
       );
     }
 
-    // Get user info with basic scopes (public_profile only - email scope removed)
+    // Get user info (public_profile)
     const userInfoResponse = await fetch(
-      `https://graph.facebook.com/v19.0/me?access_token=${tokens.access_token}&fields=id,name`
+      `https://graph.facebook.com/${apiVersion}/me?access_token=${tokens.access_token}&fields=id,name`
     );
     const userInfo = await userInfoResponse.json();
 
@@ -67,14 +68,13 @@ export async function GET(request) {
 
     await connectDB();
 
-    // Fetch Ad Accounts that user has access to
+    // GET /me/adaccounts – id, name, account_status (Marketing API v24.0)
     let metaAdAccountId = userInfo.id || 'default';
     let metaAdAccountName = userInfo.name || 'Meta Account';
-    
+
     try {
-      // Try to fetch ad accounts using ads_read permission
       const adAccountsResponse = await fetch(
-        `https://graph.facebook.com/v19.0/me/adaccounts?access_token=${tokens.access_token}&fields=id,name,account_id`
+        `https://graph.facebook.com/${apiVersion}/me/adaccounts?access_token=${tokens.access_token}&fields=id,name,account_status`
       );
       const adAccountsData = await adAccountsResponse.json();
       
@@ -89,17 +89,14 @@ export async function GET(request) {
         metaAdAccountId = userInfo.id || 'default';
         console.warn(`Using Facebook User ID (${metaAdAccountId}) as fallback. This is NOT an Ad Account ID and campaigns will fail.`);
       } else if (adAccountsData.data && adAccountsData.data.length > 0) {
-        // Use first ad account
         const firstAdAccount = adAccountsData.data[0];
-        // Extract account ID - account_id field contains the numeric ID without 'act_' prefix
-        let rawAccountId = firstAdAccount.account_id || firstAdAccount.id;
+        // id is like "act_123"; extract numeric part
+        let rawAccountId = firstAdAccount.id;
         
         // Remove 'act_' prefix if present
         if (rawAccountId && typeof rawAccountId === 'string' && rawAccountId.startsWith('act_')) {
           rawAccountId = rawAccountId.replace('act_', '');
         }
-        
-        // Validate it's numeric
         if (rawAccountId && /^\d+$/.test(rawAccountId)) {
           metaAdAccountId = rawAccountId;
           metaAdAccountName = firstAdAccount.name || metaAdAccountName;
@@ -124,7 +121,7 @@ export async function GET(request) {
     try {
       // Use /me/accounts endpoint which requires pages_show_list permission
       const pagesResponse = await fetch(
-        `https://graph.facebook.com/v19.0/me/accounts?access_token=${tokens.access_token}&fields=id,name,access_token`
+        `https://graph.facebook.com/${apiVersion}/me/accounts?access_token=${tokens.access_token}&fields=id,name,access_token`
       );
       const pagesData = await pagesResponse.json();
       

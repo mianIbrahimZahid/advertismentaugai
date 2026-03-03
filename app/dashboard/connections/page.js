@@ -11,6 +11,8 @@ export default function ConnectionsPage() {
   const [pageId, setPageId] = useState('');
   const [pageName, setPageName] = useState('');
   const [addingPage, setAddingPage] = useState(false);
+  const [catalogData, setCatalogData] = useState({}); // { [adAccountId]: { catalogs: [], loading, error, selectedId } }
+  const [savingCatalogId, setSavingCatalogId] = useState(null);
 
   useEffect(() => {
     fetchAdAccounts();
@@ -63,6 +65,76 @@ export default function ConnectionsPage() {
       console.error('Error fetching ad accounts:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchCatalogs = async (accountId) => {
+    if (catalogData[accountId]?.catalogs) return; // already loaded
+    setCatalogData((prev) => ({
+      ...prev,
+      [accountId]: { ...prev[accountId], loading: true, error: null },
+    }));
+    try {
+      const response = await fetch(`/api/ad-accounts/${accountId}/catalogs`);
+      const data = await response.json();
+      if (response.ok) {
+        setCatalogData((prev) => ({
+          ...prev,
+          [accountId]: {
+            catalogs: data.catalogs || [],
+            loading: false,
+            error: null,
+            selectedId: data.selectedCatalogId || null,
+          },
+        }));
+      } else {
+        setCatalogData((prev) => ({
+          ...prev,
+          [accountId]: {
+            ...prev[accountId],
+            loading: false,
+            error: data.error || 'Failed to load catalogs',
+          },
+        }));
+      }
+    } catch (err) {
+      setCatalogData((prev) => ({
+        ...prev,
+        [accountId]: {
+          ...prev[accountId],
+          loading: false,
+          error: 'Failed to load catalogs',
+        },
+      }));
+    }
+  };
+
+  const handleCatalogSelect = async (accountId, catalogId) => {
+    setSavingCatalogId(accountId);
+    try {
+      const response = await fetch(`/api/ad-accounts/${accountId}/catalog`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ catalog_id: catalogId || null }),
+      });
+      const data = await response.json();
+      if (response.ok) {
+        setCatalogData((prev) => ({
+          ...prev,
+          [accountId]: { ...prev[accountId], selectedId: data.catalog_id || null },
+        }));
+        await fetchAdAccounts();
+        setMessage({ type: 'success', text: data.message || 'Catalog saved' });
+        setTimeout(() => setMessage(null), 3000);
+      } else {
+        setMessage({ type: 'error', text: data.error || 'Failed to save catalog' });
+        setTimeout(() => setMessage(null), 5000);
+      }
+    } catch (err) {
+      setMessage({ type: 'error', text: 'Failed to save catalog' });
+      setTimeout(() => setMessage(null), 5000);
+    } finally {
+      setSavingCatalogId(null);
     }
   };
 
@@ -311,6 +383,48 @@ export default function ConnectionsPage() {
                       )}
                     </div>
                   )}
+
+                  {/* Product catalog – only for Meta */}
+                  {platform === 'meta' && (
+                    <div className="border-t pt-3 mt-3">
+                      <h4 className="text-sm font-semibold text-gray-700 mb-2">Product catalog</h4>
+                      <p className="text-xs text-gray-500 mb-2">Select a catalog for product ads (optional).</p>
+                      <div
+                        className="text-xs"
+                        onFocus={() => fetchCatalogs(account._id)}
+                      >
+                        <select
+                          value={catalogData[account._id]?.selectedId ?? account.metaCatalogId ?? ''}
+                          onChange={(e) => handleCatalogSelect(account._id, e.target.value || null)}
+                          disabled={savingCatalogId === account._id}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-gray-900 bg-white disabled:opacity-50"
+                        >
+                          <option value="">
+                            {catalogData[account._id]?.loading
+                              ? 'Loading catalogs...'
+                              : catalogData[account._id]?.error
+                                ? catalogData[account._id].error
+                                : Array.isArray(catalogData[account._id]?.catalogs) && catalogData[account._id].catalogs.length === 0
+                                  ? 'No catalogs found'
+                                  : 'Select a catalog'}
+                          </option>
+                          {(catalogData[account._id]?.catalogs || []).map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name || c.id}
+                            </option>
+                          ))}
+                        </select>
+                        {catalogData[account._id]?.error && (
+                          <p className="mt-1 text-red-600">{catalogData[account._id].error}</p>
+                        )}
+                        {(account.metaCatalogId || catalogData[account._id]?.selectedId) && (
+                          <p className="mt-1 text-gray-500">
+                            Saved: <span className="font-mono">{account.metaCatalogId || catalogData[account._id]?.selectedId}</span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <button
@@ -335,6 +449,7 @@ export default function ConnectionsPage() {
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Platform</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Account Name</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Account ID</th>
+                  <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Catalog</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Connected</th>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Actions</th>
@@ -353,6 +468,10 @@ export default function ConnectionsPage() {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 font-mono">
                       {account.accountId}
+                    </td>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 font-mono">
+                      {account.platform === 'meta' && (account.metaCatalogId || '—')}
+                      {account.platform !== 'meta' && '—'}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       <span

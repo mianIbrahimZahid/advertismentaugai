@@ -50,6 +50,11 @@ const adAccountSchema = new mongoose.Schema(
         default: false,
       },
     }],
+    // Meta-specific: selected product catalog ID (from /me/product_catalogs or /{business_id}/owned_product_catalogs)
+    metaCatalogId: {
+      type: String,
+      default: null,
+    },
   },
   {
     timestamps: true,

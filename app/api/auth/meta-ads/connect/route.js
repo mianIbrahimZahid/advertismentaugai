@@ -39,25 +39,12 @@ export async function GET(request) {
       );
     }
 
-    // Meta OAuth 2.0 authorization URL with required scopes for ads and pages
-    const authUrl = new URL('https://www.facebook.com/v19.0/dialog/oauth');
+    // Meta OAuth 2.0 (Graph API v24.0) – official Marketing API scope
+    const apiVersion = process.env.META_ADS_API_VERSION || 'v24.0';
+    const authUrl = new URL(`https://www.facebook.com/${apiVersion}/dialog/oauth`);
     authUrl.searchParams.set('client_id', appId);
     authUrl.searchParams.set('redirect_uri', redirectUri);
-    // Required scopes: 
-    // - public_profile: Basic user info (required, always available)
-    // - pages_show_list: List pages user manages (for fetching Facebook Pages) - requires App Review for production
-    // - ads_read: Read ad accounts (to get actual ad account ID) - REQUIRES APP REVIEW + BUSINESS VERIFICATION
-    // - ads_management: Create and manage ads - REQUIRES APP REVIEW + BUSINESS VERIFICATION
-    // - business_management: Business account access - REQUIRES APP REVIEW + BUSINESS VERIFICATION
-    // 
-    // IMPORTANT: ads_read, ads_management, and business_management require:
-    // 1. App Review approval from Meta
-    // 2. Business Verification
-    // 3. App must be in "Live" mode (not Development mode)
-    // 
-    // For development/testing: Use Test Users and Development mode
-    // For production: Complete App Review process
-    authUrl.searchParams.set('scope', 'public_profile,pages_show_list,ads_read,ads_management,business_management');
+    authUrl.searchParams.set('scope', 'public_profile,pages_show_list,ads_management,ads_read,catalog_management,business_management');
     authUrl.searchParams.set('response_type', 'code');
     // Encrypted state: userId, timestamp, nonce (validated in callback)
     const state = createOAuthState(userId);
