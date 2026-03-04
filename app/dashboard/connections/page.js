@@ -11,8 +11,14 @@ export default function ConnectionsPage() {
   const [pageId, setPageId] = useState('');
   const [pageName, setPageName] = useState('');
   const [addingPage, setAddingPage] = useState(false);
-  const [catalogData, setCatalogData] = useState({}); // { [adAccountId]: { catalogs: [], loading, error, selectedId } }
+  const [catalogData, setCatalogData] = useState({}); // { [adAccountId]: { catalogs: [], businesses: [], loading, error, selectedId } }
   const [savingCatalogId, setSavingCatalogId] = useState(null);
+  const [showCreateCatalogModal, setShowCreateCatalogModal] = useState(false);
+  const [createCatalogAccountId, setCreateCatalogAccountId] = useState(null);
+  const [newCatalogName, setNewCatalogName] = useState('');
+  const [newCatalogBusinessId, setNewCatalogBusinessId] = useState('');
+  const [newCatalogVertical, setNewCatalogVertical] = useState('commerce');
+  const [creatingCatalog, setCreatingCatalog] = useState(false);
 
   useEffect(() => {
     fetchAdAccounts();
@@ -68,8 +74,8 @@ export default function ConnectionsPage() {
     }
   };
 
-  const fetchCatalogs = async (accountId) => {
-    if (catalogData[accountId]?.catalogs) return; // already loaded
+  const fetchCatalogs = async (accountId, forceRefetch = false) => {
+    if (!forceRefetch && catalogData[accountId]?.catalogs) return undefined;
     setCatalogData((prev) => ({
       ...prev,
       [accountId]: { ...prev[accountId], loading: true, error: null },
@@ -78,15 +84,15 @@ export default function ConnectionsPage() {
       const response = await fetch(`/api/ad-accounts/${accountId}/catalogs`);
       const data = await response.json();
       if (response.ok) {
-        setCatalogData((prev) => ({
-          ...prev,
-          [accountId]: {
-            catalogs: data.catalogs || [],
-            loading: false,
-            error: null,
-            selectedId: data.selectedCatalogId || null,
-          },
-        }));
+        const payload = {
+          catalogs: data.catalogs || [],
+          businesses: data.businesses || [],
+          loading: false,
+          error: null,
+          selectedId: data.selectedCatalogId || null,
+        };
+        setCatalogData((prev) => ({ ...prev, [accountId]: payload }));
+        return data;
       } else {
         setCatalogData((prev) => ({
           ...prev,
@@ -96,6 +102,7 @@ export default function ConnectionsPage() {
             error: data.error || 'Failed to load catalogs',
           },
         }));
+        return undefined;
       }
     } catch (err) {
       setCatalogData((prev) => ({
@@ -106,6 +113,7 @@ export default function ConnectionsPage() {
           error: 'Failed to load catalogs',
         },
       }));
+      return undefined;
     }
   };
 
@@ -143,6 +151,55 @@ export default function ConnectionsPage() {
     setPageId('');
     setPageName('');
     setShowAddPageModal(true);
+  };
+
+  const handleCreateCatalogClick = (accountId, businessesFromFetch) => {
+    setCreateCatalogAccountId(accountId);
+    const businesses = businessesFromFetch ?? catalogData[accountId]?.businesses ?? [];
+    setNewCatalogName('');
+    setNewCatalogBusinessId(businesses[0]?.id || '');
+    setNewCatalogVertical('commerce');
+    setShowCreateCatalogModal(true);
+  };
+
+  const handleCreateCatalog = async (e) => {
+    e.preventDefault();
+    if (!createCatalogAccountId || !newCatalogName.trim()) return;
+    if (!newCatalogBusinessId.trim()) {
+      setMessage({ type: 'error', text: 'Please select a Business' });
+      return;
+    }
+    setCreatingCatalog(true);
+    try {
+      const response = await fetch(`/api/ad-accounts/${createCatalogAccountId}/catalogs`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: newCatalogName.trim(),
+          business_id: newCatalogBusinessId.trim(),
+          vertical: newCatalogVertical || 'commerce',
+        }),
+      });
+      const data = await response.json();
+      if (response.ok) {
+        setMessage({ type: 'success', text: data.message || 'Catalog created and assigned' });
+        setTimeout(() => setMessage(null), 4000);
+        setShowCreateCatalogModal(false);
+        setCreateCatalogAccountId(null);
+        setNewCatalogName('');
+        setNewCatalogBusinessId('');
+        await fetchCatalogs(createCatalogAccountId, true);
+        await fetchAdAccounts();
+      } else {
+        setMessage({ type: 'error', text: data.error || 'Failed to create catalog' });
+        setTimeout(() => setMessage(null), 5000);
+      }
+    } catch (err) {
+      setMessage({ type: 'error', text: 'Failed to create catalog' });
+      setTimeout(() => setMessage(null), 5000);
+    } finally {
+      setCreatingCatalog(false);
+    }
   };
 
   const handleAddPage = async (e) => {
@@ -388,32 +445,41 @@ export default function ConnectionsPage() {
                   {platform === 'meta' && (
                     <div className="border-t pt-3 mt-3">
                       <h4 className="text-sm font-semibold text-gray-700 mb-2">Product catalog</h4>
-                      <p className="text-xs text-gray-500 mb-2">Select a catalog for product ads (optional).</p>
+                      <p className="text-xs text-gray-500 mb-2">Select a catalog for product ads, or create one.</p>
                       <div
                         className="text-xs"
                         onFocus={() => fetchCatalogs(account._id)}
                       >
-                        <select
-                          value={catalogData[account._id]?.selectedId ?? account.metaCatalogId ?? ''}
-                          onChange={(e) => handleCatalogSelect(account._id, e.target.value || null)}
-                          disabled={savingCatalogId === account._id}
-                          className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-gray-900 bg-white disabled:opacity-50"
-                        >
-                          <option value="">
-                            {catalogData[account._id]?.loading
-                              ? 'Loading catalogs...'
-                              : catalogData[account._id]?.error
-                                ? catalogData[account._id].error
-                                : Array.isArray(catalogData[account._id]?.catalogs) && catalogData[account._id].catalogs.length === 0
-                                  ? 'No catalogs found'
-                                  : 'Select a catalog'}
-                          </option>
-                          {(catalogData[account._id]?.catalogs || []).map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.name || c.id}
+                        <div className="flex gap-2 mb-1">
+                          <select
+                            value={catalogData[account._id]?.selectedId ?? account.metaCatalogId ?? ''}
+                            onChange={(e) => handleCatalogSelect(account._id, e.target.value || null)}
+                            disabled={savingCatalogId === account._id}
+                            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-gray-900 bg-white disabled:opacity-50"
+                          >
+                            <option value="">
+                              {catalogData[account._id]?.loading
+                                ? 'Loading catalogs...'
+                                : catalogData[account._id]?.error
+                                  ? catalogData[account._id].error
+                                  : Array.isArray(catalogData[account._id]?.catalogs) && catalogData[account._id].catalogs.length === 0
+                                    ? 'No catalogs found'
+                                    : 'Select a catalog'}
                             </option>
-                          ))}
-                        </select>
+                            {(catalogData[account._id]?.catalogs || []).map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name || c.id}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={() => fetchCatalogs(account._id, true).then((data) => handleCreateCatalogClick(account._id, data?.businesses))}
+                            className="px-3 py-2 whitespace-nowrap rounded-lg border border-indigo-600 text-indigo-600 hover:bg-indigo-50 font-medium"
+                          >
+                            Create catalog
+                          </button>
+                        </div>
                         {catalogData[account._id]?.error && (
                           <p className="mt-1 text-red-600">{catalogData[account._id].error}</p>
                         )}
@@ -576,6 +642,111 @@ export default function ConnectionsPage() {
                   disabled={addingPage}
                 >
                   {addingPage ? 'Adding...' : 'Add Page'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Create Product Catalog Modal */}
+      {showCreateCatalogModal && createCatalogAccountId && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+          <div className="bg-white rounded-lg shadow-xl p-6 max-w-md w-full mx-4">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-xl font-bold text-gray-900">Create Product Catalog</h3>
+              <button
+                onClick={() => {
+                  setShowCreateCatalogModal(false);
+                  setCreateCatalogAccountId(null);
+                  setNewCatalogName('');
+                  setNewCatalogBusinessId('');
+                }}
+                className="text-gray-400 hover:text-gray-600"
+                disabled={creatingCatalog}
+              >
+                <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateCatalog} className="space-y-4">
+              <div>
+                <label htmlFor="catalogName" className="block text-sm font-medium text-gray-700 mb-1">
+                  Catalog name <span className="text-red-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  id="catalogName"
+                  value={newCatalogName}
+                  onChange={(e) => setNewCatalogName(e.target.value)}
+                  placeholder="e.g. My Store Catalog"
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-gray-900 placeholder-gray-400 bg-white"
+                  required
+                />
+              </div>
+
+              <div>
+                <label htmlFor="catalogBusiness" className="block text-sm font-medium text-gray-700 mb-1">
+                  Business <span className="text-red-500">*</span>
+                </label>
+                <select
+                  id="catalogBusiness"
+                  value={newCatalogBusinessId}
+                  onChange={(e) => setNewCatalogBusinessId(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-gray-900 bg-white"
+                  required
+                >
+                  <option value="">Select a business</option>
+                  {(catalogData[createCatalogAccountId]?.businesses || []).map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name || b.id}
+                    </option>
+                  ))}
+                </select>
+                {(catalogData[createCatalogAccountId]?.businesses || []).length === 0 && !catalogData[createCatalogAccountId]?.loading && (
+                  <p className="mt-1 text-amber-600 text-xs">No Business Manager found. Add your business in Meta Business Manager and reconnect, or grant business_management permission.</p>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="catalogVertical" className="block text-sm font-medium text-gray-700 mb-1">
+                  Vertical
+                </label>
+                <select
+                  id="catalogVertical"
+                  value={newCatalogVertical}
+                  onChange={(e) => setNewCatalogVertical(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-gray-900 bg-white"
+                >
+                  <option value="commerce">Commerce (ecommerce)</option>
+                  <option value="travel">Travel</option>
+                  <option value="automotive">Automotive</option>
+                  <option value="real_estate">Real estate</option>
+                </select>
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowCreateCatalogModal(false);
+                    setCreateCatalogAccountId(null);
+                    setNewCatalogName('');
+                    setNewCatalogBusinessId('');
+                  }}
+                  className="flex-1 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50"
+                  disabled={creatingCatalog}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed"
+                  disabled={creatingCatalog || (catalogData[createCatalogAccountId]?.businesses || []).length === 0}
+                >
+                  {creatingCatalog ? 'Creating...' : 'Create catalog'}
                 </button>
               </div>
             </form>
