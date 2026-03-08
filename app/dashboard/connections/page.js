@@ -90,6 +90,7 @@ export default function ConnectionsPage() {
           loading: false,
           error: null,
           selectedId: data.selectedCatalogId || null,
+          permission_hint: data.permission_hint || null,
         };
         setCatalogData((prev) => ({ ...prev, [accountId]: payload }));
         return data;
@@ -482,6 +483,11 @@ export default function ConnectionsPage() {
                         </div>
                         {catalogData[account._id]?.error && (
                           <p className="mt-1 text-red-600">{catalogData[account._id].error}</p>
+                        )}
+                        {catalogData[account._id]?.permission_hint && (
+                          <p className="mt-2 text-xs text-amber-700 bg-amber-50 p-2 rounded border border-amber-200">
+                            {catalogData[account._id].permission_hint}
+                          </p>
                         )}
                         {(account.metaCatalogId || catalogData[account._id]?.selectedId) && (
                           <p className="mt-1 text-gray-500">

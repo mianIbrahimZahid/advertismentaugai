@@ -25,9 +25,13 @@ async function getMetaContext(params, request) {
   try {
     accessToken = decrypt(adAccount.accessToken);
   } catch (e) {
+    console.error('Catalogs: decrypt token failed', e?.message);
     return {
       error: NextResponse.json(
-        { error: 'Failed to use stored token. Please reconnect your Meta account.' },
+        {
+          error: 'Failed to use stored token. Please reconnect your Meta account.',
+          code: 'TOKEN_DECRYPT_FAILED',
+        },
         { status: 400 }
       ),
     };
@@ -37,7 +41,8 @@ async function getMetaContext(params, request) {
 
 /**
  * GET /api/ad-accounts/[id]/catalogs
- * Fetch Meta product catalogs and businesses for this ad account (for listing + creating catalogs).
+ * Fetch Meta product catalogs via businesses. Product catalogs live under Business, not User:
+ * GET /me/businesses then GET /{business_id}/owned_product_catalogs.
  */
 export async function GET(request, { params }) {
   try {
@@ -47,28 +52,51 @@ export async function GET(request, { params }) {
 
     const tokenParam = `access_token=${encodeURIComponent(accessToken)}`;
 
-    // Fetch user-accessible catalogs
-    const catalogsUrl = `https://graph.facebook.com/${META_API_VERSION}/me/product_catalogs?${tokenParam}&fields=id,name`;
-    const catalogsRes = await fetch(catalogsUrl);
-    const catalogsData = await catalogsRes.json();
+    // 1) Get user's businesses (catalogs are owned by a Business, not by /me)
+    const businessesUrl = `https://graph.facebook.com/${META_API_VERSION}/me/businesses?${tokenParam}&fields=id,name`;
+    const businessesRes = await fetch(businessesUrl);
+    const businessesData = await businessesRes.json();
 
-    if (catalogsData.error) {
-      console.error('Meta product_catalogs error:', catalogsData.error);
+    if (businessesData.error) {
+      const metaErr = businessesData.error;
+      const msg = (metaErr.message || '').toLowerCase();
+      const isMissingPermission = metaErr.code === 100 && (msg.includes('permission') || msg.includes('missing'));
+
+      if (isMissingPermission) {
+        return NextResponse.json({
+          catalogs: [],
+          businesses: [],
+          selectedCatalogId: adAccount.metaCatalogId || null,
+          permission_hint: 'Reconnect your Meta account to grant business_management so we can list your catalogs. Disconnect this account, then connect again and accept all permissions.',
+        });
+      }
+
+      console.error('Meta businesses error:', metaErr);
+      const message = metaErr.error_user_msg || metaErr.message || 'Failed to fetch businesses from Meta';
       return NextResponse.json(
-        { error: catalogsData.error.message || 'Failed to fetch catalogs from Meta' },
+        {
+          error: message,
+          meta_error_code: metaErr.code,
+          meta_error_subcode: metaErr.error_subcode,
+          meta_error_type: metaErr.type,
+        },
         { status: 400 }
       );
     }
 
-    const catalogs = (catalogsData.data || []).map((c) => ({ id: c.id, name: c.name || c.id }));
+    const businesses = (businessesData.data || []).map((b) => ({ id: b.id, name: b.name || b.id }));
 
-    // Fetch businesses (needed to create catalogs: POST /{business_id}/owned_product_catalogs)
-    let businesses = [];
-    const businessesUrl = `https://graph.facebook.com/${META_API_VERSION}/me/businesses?${tokenParam}&fields=id,name`;
-    const businessesRes = await fetch(businessesUrl);
-    const businessesData = await businessesRes.json();
-    if (!businessesData.error && Array.isArray(businessesData.data)) {
-      businesses = businessesData.data.map((b) => ({ id: b.id, name: b.name || b.id }));
+    // 2) For each business, fetch owned_product_catalogs and aggregate
+    const catalogs = [];
+    for (const business of businesses) {
+      const catalogsUrl = `https://graph.facebook.com/${META_API_VERSION}/${business.id}/owned_product_catalogs?${tokenParam}&fields=id,name`;
+      const catalogsRes = await fetch(catalogsUrl);
+      const catalogsData = await catalogsRes.json();
+      if (!catalogsData.error && Array.isArray(catalogsData.data)) {
+        for (const c of catalogsData.data) {
+          catalogs.push({ id: c.id, name: c.name || c.id });
+        }
+      }
     }
 
     return NextResponse.json({

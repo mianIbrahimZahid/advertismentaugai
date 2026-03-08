@@ -4,100 +4,108 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 export default function NewCampaignPage() {
+  const today = () => new Date().toISOString().slice(0, 10);
   const [formData, setFormData] = useState({
     name: '',
-    advertisement: '',
-    platforms: [], // New: array of selected platforms
-    adAccounts: [], // New: array of { platform, adAccount }
-    adAccount: '', // Legacy
-    platform: '', // Legacy
-    objective: '',
+    metaCatalogId: '',
+    metaProductRetailerId: '',
+    metaProductId: '', // Meta's product id (for fallback product set when retailer_id set already exists)
+    catalogLandingUrl: '',
+    objective: 'conversions',
     budget: {
-      daily: '',
-      lifetime: '',
+      daily: '10',
       budgetType: 'daily',
       currency: 'USD',
     },
     targetAudience: {
-      locations: [],
       ageMin: 18,
       ageMax: 65,
-      interests: [],
-      genders: [],
+      locations: ['US'],
     },
-    startDate: '',
+    startDate: today(),
     endDate: '',
   });
-  const [advertisements, setAdvertisements] = useState([]);
-  const [adAccounts, setAdAccounts] = useState([]);
+  const [metaAccounts, setMetaAccounts] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [productsLoading, setProductsLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const router = useRouter();
 
   useEffect(() => {
-    fetchData();
+    fetch('/api/ad-accounts')
+      .then((r) => r.json())
+      .then((data) => {
+        const meta = (data.adAccounts || []).filter((acc) => acc.platform === 'meta' && acc.metaCatalogId);
+        setMetaAccounts(meta);
+        if (meta.length === 1 && !formData.metaCatalogId) {
+          setFormData((prev) => ({ ...prev, metaCatalogId: meta[0].metaCatalogId }));
+        }
+      })
+      .catch(() => {});
   }, []);
 
-  const fetchData = async () => {
-    try {
-      const [adsRes, accountsRes] = await Promise.all([
-        fetch('/api/advertisements'),
-        fetch('/api/ad-accounts'),
-      ]);
-
-      const [adsData, accountsData] = await Promise.all([
-        adsRes.json(),
-        accountsRes.json(),
-      ]);
-
-      if (adsRes.ok) {
-        setAdvertisements(adsData.advertisements || []);
-      }
-
-      if (accountsRes.ok) {
-        setAdAccounts(accountsData.adAccounts || []);
-      }
-    } catch (err) {
-      console.error('Error fetching data:', err);
+  useEffect(() => {
+    if (!formData.metaCatalogId) {
+      setProducts([]);
+      return;
     }
-  };
+    const meta = metaAccounts.find((m) => m.metaCatalogId === formData.metaCatalogId);
+    if (!meta?._id) return;
+    setProductsLoading(true);
+    fetch(
+      `/api/ad-accounts/${meta._id}/catalogs/products?catalog_id=${encodeURIComponent(formData.metaCatalogId)}`
+    )
+      .then((r) => r.json())
+      .then((data) => {
+        setProducts(data.products || []);
+      })
+      .catch(() => setProducts([]))
+      .finally(() => setProductsLoading(false));
+  }, [formData.metaCatalogId, metaAccounts]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setLoading(true);
-
+    const meta = metaAccounts.find((m) => m.metaCatalogId === formData.metaCatalogId);
+    if (!meta) {
+      setError('Select a Meta ad account with a catalog');
+      setLoading(false);
+      return;
+    }
+    if (!formData.metaProductRetailerId) {
+      setError('Select a product from your catalog');
+      setLoading(false);
+      return;
+    }
+    const selectedProduct = products.find(
+      (p) => p.retailer_id === formData.metaProductRetailerId || p.id === formData.metaProductRetailerId
+    );
     try {
-      const response = await fetch('/api/campaigns', {
+      const response = await fetch(`/api/ad-accounts/${meta._id}/campaigns`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: formData.name,
-          advertisement: formData.advertisement,
-          platforms: formData.platforms,
-          adAccounts: formData.adAccounts,
-          objective: formData.objective,
+          metaCatalogId: formData.metaCatalogId,
+          metaProductRetailerId: formData.metaProductRetailerId,
+          metaProductId: selectedProduct?.id || formData.metaProductId || undefined,
+          catalogLandingUrl: formData.catalogLandingUrl || undefined,
           budget: {
-            ...formData.budget,
-            daily: formData.budget.budgetType === 'daily' ? parseFloat(formData.budget.daily) : undefined,
-            lifetime: formData.budget.budgetType === 'lifetime' ? parseFloat(formData.budget.lifetime) : undefined,
+            daily: parseFloat(formData.budget.daily) || 10,
           },
           targetAudience: formData.targetAudience,
           startDate: formData.startDate,
-          endDate: formData.endDate,
+          endDate: formData.endDate || undefined,
         }),
       });
-
       const data = await response.json();
-
       if (!response.ok) {
         setError(data.error || 'Failed to create campaign');
         setLoading(false);
         return;
       }
-
       router.push('/dashboard/campaigns');
     } catch (err) {
       setError('An error occurred. Please try again.');
@@ -108,92 +116,31 @@ export default function NewCampaignPage() {
   const handleChange = (e) => {
     const { name, value } = e.target;
     if (name.startsWith('budget.')) {
-      const budgetKey = name.split('.')[1];
-      setFormData({
-        ...formData,
-        budget: {
-          ...formData.budget,
-          [budgetKey]: value,
-        },
-      });
-    } else if (name.startsWith('targetAudience.')) {
-      const audienceKey = name.split('.')[1];
-      setFormData({
-        ...formData,
-        targetAudience: {
-          ...formData.targetAudience,
-          [audienceKey]: value,
-        },
-      });
-    } else {
-      setFormData({
-        ...formData,
-        [name]: value,
-      });
+      const key = name.split('.')[1];
+      setFormData((prev) => ({
+        ...prev,
+        budget: { ...prev.budget, [key]: value },
+      }));
+      return;
     }
+    if (name.startsWith('targetAudience.')) {
+      const key = name.split('.')[1];
+      setFormData((prev) => ({
+        ...prev,
+        targetAudience: { ...prev.targetAudience, [key]: value },
+      }));
+      return;
+    }
+    setFormData((prev) => ({ ...prev, [name]: value }));
   };
 
-  // Get recommended platforms based on selected advertisement
-  const [recommendedPlatforms, setRecommendedPlatforms] = useState({ recommended: [], notRecommended: [] });
-  
-  useEffect(() => {
-    if (formData.advertisement) {
-      const selectedAd = advertisements.find((ad) => ad._id === formData.advertisement);
-      if (selectedAd) {
-        const hasVideo = selectedAd.videos && selectedAd.videos.length > 0;
-        const hasImages = selectedAd.images && selectedAd.images.length > 0;
-        
-        const recommended = [];
-        const notRecommended = [];
-        
-        if (hasVideo) {
-          recommended.push('youtube', 'tiktok');
-        } else {
-          notRecommended.push({ platform: 'youtube', reason: 'Video required' });
-          notRecommended.push({ platform: 'tiktok', reason: 'Video required' });
-        }
-        
-        if (hasImages) {
-          recommended.push('google', 'meta');
-        } else {
-          notRecommended.push({ platform: 'google', reason: 'Image required' });
-          notRecommended.push({ platform: 'meta', reason: 'Image required' });
-        }
-        
-        setRecommendedPlatforms({ recommended, notRecommended });
-      }
-    }
-  }, [formData.advertisement, advertisements]);
-
-  const handlePlatformToggle = (platform) => {
-    const currentPlatforms = formData.platforms || [];
-    if (currentPlatforms.includes(platform)) {
-      setFormData({
-        ...formData,
-        platforms: currentPlatforms.filter((p) => p !== platform),
-        adAccounts: formData.adAccounts.filter((acc) => acc.platform !== platform),
-      });
-    } else {
-      // Find ad account for this platform
-      const platformAccount = adAccounts.find(
-        (acc) => acc.platform === platform || (platform === 'youtube' && acc.platform === 'google')
-      );
-      
-      setFormData({
-        ...formData,
-        platforms: [...currentPlatforms, platform],
-        adAccounts: platformAccount
-          ? [...formData.adAccounts, { platform, adAccount: platformAccount._id }]
-          : formData.adAccounts,
-      });
-    }
-  };
+  const selectedProduct = products.find((p) => p.retailer_id === formData.metaProductRetailerId || p.id === formData.metaProductRetailerId);
 
   return (
     <div>
       <div className="mb-6">
-        <h1 className="text-3xl font-bold text-gray-900">Create Campaign</h1>
-        <p className="text-gray-600 mt-2">Set up a new advertising campaign</p>
+        <h1 className="text-3xl font-bold text-gray-900">Create Meta catalog campaign</h1>
+        <p className="text-gray-600 mt-2">Promote a single product from your Meta catalog as an ad on Facebook &amp; Instagram</p>
       </div>
 
       <div className="bg-white rounded-lg shadow p-6">
@@ -203,11 +150,16 @@ export default function NewCampaignPage() {
           </div>
         )}
 
+        {metaAccounts.length === 0 && (
+          <div className="mb-4 p-3 bg-amber-50 border border-amber-200 text-amber-800 rounded">
+            Connect a Meta account and select a catalog in{' '}
+            <a href="/dashboard/connections" className="underline font-medium">Connections</a> before creating a campaign.
+          </div>
+        )}
+
         <form onSubmit={handleSubmit} className="space-y-6">
           <div>
-            <label htmlFor="name" className="block text-sm font-medium text-gray-700 mb-2">
-              Campaign Name *
-            </label>
+            <label htmlFor="name" className="block text-sm font-medium text-gray-700 mb-2">Campaign name *</label>
             <input
               id="name"
               name="name"
@@ -216,181 +168,110 @@ export default function NewCampaignPage() {
               onChange={handleChange}
               required
               className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900"
-              placeholder="Enter campaign name"
+              placeholder="e.g. Summer watch sale"
             />
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Platforms * (Select one or more)
-            </label>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-              {['google', 'youtube', 'meta', 'tiktok'].map((platform) => {
-                const isSelected = formData.platforms.includes(platform);
-                const isRecommended = recommendedPlatforms.recommended.includes(platform);
-                const notRecommended = recommendedPlatforms.notRecommended.find(
-                  (nr) => nr.platform === platform
-                );
-                const hasAccount = adAccounts.some(
-                  (acc) => acc.platform === platform || (platform === 'youtube' && acc.platform === 'google')
-                );
+            <label className="block text-sm font-medium text-gray-700 mb-2">Meta ad account & catalog *</label>
+            <select
+              name="metaCatalogId"
+              value={formData.metaCatalogId}
+              onChange={handleChange}
+              required
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900"
+            >
+              <option value="">Select catalog</option>
+              {metaAccounts.map((acc) => (
+                <option key={acc._id} value={acc.metaCatalogId}>
+                  {acc.accountName || acc.accountId} (catalog)
+                </option>
+              ))}
+            </select>
+          </div>
 
-                return (
-                  <div
-                    key={platform}
-                    className={`relative border-2 rounded-lg p-4 cursor-pointer transition-all ${
-                      isSelected
-                        ? 'border-indigo-500 bg-indigo-50'
-                        : 'border-gray-200 hover:border-gray-300'
-                    } ${
-                      !hasAccount ? 'opacity-50 cursor-not-allowed' : ''
-                    }`}
-                    onClick={() => hasAccount && handlePlatformToggle(platform)}
-                  >
-                    <div className="flex items-center">
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => {}}
-                        disabled={!hasAccount}
-                        className="mr-2"
-                      />
-                      <div>
-                        <div className="font-medium text-gray-900 capitalize">
-                          {platform === 'meta' ? 'Meta (FB/IG)' : platform}
-                        </div>
-                        {notRecommended && (
-                          <div className="text-xs text-red-600 mt-1">
-                            {notRecommended.reason}
-                          </div>
-                        )}
-                        {!hasAccount && (
-                          <div className="text-xs text-gray-500 mt-1">
-                            <a
-                              href="/dashboard/connections"
-                              className="text-indigo-600 hover:text-indigo-800 underline"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                              }}
-                            >
-                              Connect account
-                            </a>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                    {isRecommended && !isSelected && (
-                      <div className="absolute top-2 right-2 text-xs text-green-600">
-                        ✓ Recommended
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            {formData.platforms.length === 0 && (
-              <p className="mt-2 text-sm text-red-600">
-                Please select at least one platform
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Product to promote *</label>
+            {productsLoading ? (
+              <p className="text-gray-500 text-sm">Loading products…</p>
+            ) : (
+              <select
+                name="metaProductRetailerId"
+                value={formData.metaProductRetailerId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  const p = products.find((x) => x.retailer_id === id || x.id === id);
+                  setFormData((prev) => ({
+                    ...prev,
+                    metaProductRetailerId: id,
+                    metaProductId: p?.id ? String(p.id) : '',
+                    catalogLandingUrl: p?.url || prev.catalogLandingUrl,
+                  }));
+                }}
+                required
+                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900"
+              >
+                <option value="">Select product</option>
+                {products.map((p) => (
+                  <option key={p.id} value={p.retailer_id || p.id}>
+                    {p.name || p.description || p.retailer_id} — {p.price}
+                  </option>
+                ))}
+              </select>
+            )}
+            {selectedProduct?.url && (
+              <p className="mt-1 text-xs text-gray-500">
+                Landing URL: {selectedProduct.url}
               </p>
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <div>
-              <label htmlFor="advertisement" className="block text-sm font-medium text-gray-700 mb-2">
-                Advertisement *
-              </label>
-              <select
-                id="advertisement"
-                name="advertisement"
-                value={formData.advertisement}
-                onChange={handleChange}
-                required
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900"
-              >
-                <option value="">Select advertisement</option>
-                {advertisements.map((ad) => (
-                  <option key={ad._id} value={ad._id}>
-                    {ad.title}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="objective" className="block text-sm font-medium text-gray-700 mb-2">
-                Objective *
-              </label>
-              <select
-                id="objective"
-                name="objective"
-                value={formData.objective}
-                onChange={handleChange}
-                required
-                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900"
-              >
-                <option value="">Select objective</option>
-                <option value="traffic">Traffic</option>
-                <option value="conversions">Conversions</option>
-                <option value="awareness">Awareness</option>
-                <option value="engagement">Engagement</option>
-              </select>
-            </div>
-          </div>
-
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">Budget Type *</label>
-            <div className="flex gap-4">
-              <label className="flex items-center">
-                <input
-                  type="radio"
-                  name="budget.budgetType"
-                  value="daily"
-                  checked={formData.budget.budgetType === 'daily'}
-                  onChange={handleChange}
-                  className="mr-2"
-                />
-                Daily Budget
-              </label>
-              <label className="flex items-center">
-                <input
-                  type="radio"
-                  name="budget.budgetType"
-                  value="lifetime"
-                  checked={formData.budget.budgetType === 'lifetime'}
-                  onChange={handleChange}
-                  className="mr-2"
-                />
-                Lifetime Budget
-              </label>
-            </div>
-          </div>
-
-          <div>
-            <label
-              htmlFor={formData.budget.budgetType === 'daily' ? 'budget.daily' : 'budget.lifetime'}
-              className="block text-sm font-medium text-gray-700 mb-2"
-            >
-              {formData.budget.budgetType === 'daily' ? 'Daily' : 'Lifetime'} Budget ($) *
-            </label>
+            <label htmlFor="catalogLandingUrl" className="block text-sm font-medium text-gray-700 mb-2">Landing page URL (optional)</label>
             <input
-              id={formData.budget.budgetType === 'daily' ? 'budget.daily' : 'budget.lifetime'}
-              name={formData.budget.budgetType === 'daily' ? 'budget.daily' : 'budget.lifetime'}
-              type="number"
-              step="0.01"
-              min="0"
-              value={formData.budget.budgetType === 'daily' ? formData.budget.daily : formData.budget.lifetime}
+              id="catalogLandingUrl"
+              name="catalogLandingUrl"
+              type="url"
+              value={formData.catalogLandingUrl}
+              onChange={handleChange}
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900"
+              placeholder="https://yoursite.com/shop"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="objective" className="block text-sm font-medium text-gray-700 mb-2">Objective *</label>
+            <select
+              id="objective"
+              name="objective"
+              value={formData.objective}
               onChange={handleChange}
               required
               className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900"
+            >
+              <option value="conversions">Conversions (Sales)</option>
+              <option value="traffic">Traffic</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Daily budget ($) *</label>
+            <input
+              name="budget.daily"
+              type="number"
+              step="0.01"
+              min="1"
+              value={formData.budget.daily}
+              onChange={handleChange}
+              required
+              className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900"
+              placeholder="10"
             />
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
-              <label htmlFor="startDate" className="block text-sm font-medium text-gray-700 mb-2">
-                Start Date *
-              </label>
+              <label htmlFor="startDate" className="block text-sm font-medium text-gray-700 mb-2">Start date *</label>
               <input
                 id="startDate"
                 name="startDate"
@@ -401,11 +282,8 @@ export default function NewCampaignPage() {
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900"
               />
             </div>
-
             <div>
-              <label htmlFor="endDate" className="block text-sm font-medium text-gray-700 mb-2">
-                End Date (Optional)
-              </label>
+              <label htmlFor="endDate" className="block text-sm font-medium text-gray-700 mb-2">End date (optional)</label>
               <input
                 id="endDate"
                 name="endDate"
@@ -420,30 +298,25 @@ export default function NewCampaignPage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
-              <label htmlFor="targetAudience.ageMin" className="block text-sm font-medium text-gray-700 mb-2">
-                Minimum Age
-              </label>
+              <label htmlFor="targetAudience.ageMin" className="block text-sm font-medium text-gray-700 mb-2">Age min</label>
               <input
                 id="targetAudience.ageMin"
                 name="targetAudience.ageMin"
                 type="number"
-                min="13"
+                min="18"
                 max="65"
                 value={formData.targetAudience.ageMin}
                 onChange={handleChange}
                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent text-gray-900"
               />
             </div>
-
             <div>
-              <label htmlFor="targetAudience.ageMax" className="block text-sm font-medium text-gray-700 mb-2">
-                Maximum Age
-              </label>
+              <label htmlFor="targetAudience.ageMax" className="block text-sm font-medium text-gray-700 mb-2">Age max</label>
               <input
                 id="targetAudience.ageMax"
                 name="targetAudience.ageMax"
                 type="number"
-                min="13"
+                min="18"
                 max="65"
                 value={formData.targetAudience.ageMax}
                 onChange={handleChange}
@@ -455,10 +328,10 @@ export default function NewCampaignPage() {
           <div className="flex gap-4">
             <button
               type="submit"
-              disabled={loading}
+              disabled={loading || metaAccounts.length === 0}
               className="bg-indigo-600 text-white px-6 py-2 rounded-lg hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {loading ? 'Creating...' : 'Create Campaign'}
+              {loading ? 'Creating…' : 'Create campaign'}
             </button>
             <button
               type="button"
@@ -473,4 +346,3 @@ export default function NewCampaignPage() {
     </div>
   );
 }
-

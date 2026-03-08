@@ -10,8 +10,12 @@ const campaignSchema = new mongoose.Schema(
     advertisement: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Advertisement',
-      required: true,
+      required: false, // optional when metaCatalogId + metaProductRetailerId (Meta catalog campaign)
     },
+    // Meta catalog single-product campaign (no advertisement)
+    metaCatalogId: { type: String, trim: true },
+    metaProductRetailerId: { type: String, trim: true },
+    catalogLandingUrl: { type: String, trim: true },
     // Support for multiple ad accounts (one per platform)
     adAccounts: [
       {

@@ -1,7 +1,6 @@
 import { NextResponse } from 'next/server';
 import connectDB from '@/lib/mongodb';
 import AdAccount from '@/models/AdAccount';
-import Advertisement from '@/models/Advertisement';
 import { verifyToken } from '@/lib/jwt';
 import { decrypt } from '@/lib/encryption';
 
@@ -37,45 +36,79 @@ async function getMetaContext(params, request) {
 }
 
 /**
- * Map our advertisement document to Meta PRODUCT_ITEM batch data.
- * Meta required: id, name, description, url, image (or image_link), price, availability, brand, condition.
+ * GET /api/ad-accounts/[id]/catalogs/products
+ * Fetch products from a Meta catalog via Meta API only (no database).
+ * Query: catalog_id (required). Optional: limit, after (cursor).
  */
-function advertisementToProductItem(ad, options = {}) {
-  const retailerId = options.retailer_id || ad._id.toString();
-  const imageUrl = ad.images?.[0]?.url || options.image_url || '';
-  const price = options.price ?? ad.basePrice;
-  const currency = (options.currency || 'USD').trim().toUpperCase();
-  const availability = ad.stockQuantity > 0 ? 'in stock' : 'out of stock';
-  const brand = options.brand || ad.mainCategory || 'Store';
-  const condition = options.condition || 'new';
+export async function GET(request, { params }) {
+  try {
+    const ctx = await getMetaContext(params, request);
+    if (ctx.error) return ctx.error;
+    const { accessToken } = ctx;
 
-  return {
-    id: retailerId.substring(0, 100),
-    name: (ad.productName || ad.title || '').substring(0, 100),
-    description: (ad.productDescription || ad.description || '').substring(0, 5000),
-    url: ad.destinationUrl || '',
-    image: imageUrl ? [{ url: imageUrl }] : undefined,
-    image_link: imageUrl || undefined,
-    price: `${Number(price).toFixed(2)} ${currency}`,
-    availability,
-    brand: (brand || 'Store').substring(0, 100),
-    condition,
-  };
+    const { searchParams } = new URL(request.url);
+    const catalogId = searchParams.get('catalog_id') || searchParams.get('catalogId');
+    if (!catalogId || !catalogId.trim()) {
+      return NextResponse.json(
+        { error: 'catalog_id is required (query param)' },
+        { status: 400 }
+      );
+    }
+
+    const fields = 'id,name,title,description,url,link,image_url,price,availability,brand,condition,retailer_id';
+    const limit = Math.min(parseInt(searchParams.get('limit') || '50', 10), 500);
+    const after = searchParams.get('after') || '';
+
+    const url = new URL(`https://graph.facebook.com/${META_API_VERSION}/${catalogId.trim()}/products`);
+    url.searchParams.set('access_token', accessToken);
+    url.searchParams.set('fields', fields);
+    url.searchParams.set('limit', String(limit));
+    if (after) url.searchParams.set('after', after);
+
+    const res = await fetch(url.toString());
+    const data = await res.json();
+
+    if (data.error) {
+      console.error('Meta catalog products GET error:', data.error);
+      return NextResponse.json(
+        { error: data.error.message || 'Failed to fetch products from Meta catalog' },
+        { status: 400 }
+      );
+    }
+
+    const raw = data.data || [];
+    const products = raw.map((p) => ({
+      ...p,
+      url: p.url || p.link || '',
+      name: p.name || p.title || '',
+    }));
+
+    return NextResponse.json({
+      products,
+      paging: data.paging || {},
+      summary: data.summary || {},
+    });
+  } catch (error) {
+    console.error('Get catalog products error:', error);
+    return NextResponse.json(
+      { error: 'Internal server error' },
+      { status: 500 }
+    );
+  }
 }
 
 /**
  * POST /api/ad-accounts/[id]/catalogs/products
- * Add product(s) to a Meta catalog using items_batch (CREATE).
- * Body (either):
- *   - { catalog_id, advertisement_id } — add one product from an advertisement (user must own the ad).
- *   - { catalog_id, products: [ { retailer_id, name, description, url, image_url, price, currency?, availability?, brand?, condition? } ] } — raw product(s).
- *   - { catalog_id, name, description, url, image_url, price, currency?, ... } — single raw product (converted to one-item array).
+ * Add product(s) to a Meta catalog via Meta API only (no database).
+ * Body: { catalog_id } and either:
+ *   - products: [ { retailer_id, name, description, url, image_url, price, currency?, availability?, brand?, condition? } ]
+ *   - or single product: name, description, url, image_url, price, currency?, ...
  */
 export async function POST(request, { params }) {
   try {
     const ctx = await getMetaContext(params, request);
     if (ctx.error) return ctx.error;
-    const { adAccount, accessToken } = ctx;
+    const { accessToken } = ctx;
 
     const body = await request.json();
     const catalogId = typeof body.catalog_id === 'string' ? body.catalog_id.trim() : (body.catalogId || '').trim();
@@ -85,24 +118,7 @@ export async function POST(request, { params }) {
 
     let requests = [];
 
-    if (body.advertisement_id) {
-      const adId = body.advertisement_id.trim();
-      const ad = await Advertisement.findById(adId);
-      if (!ad) {
-        return NextResponse.json({ error: 'Advertisement not found' }, { status: 404 });
-      }
-      if (ad.createdBy.toString() !== adAccount.connectedBy.toString()) {
-        return NextResponse.json({ error: 'Access denied to this advertisement' }, { status: 403 });
-      }
-      const data = advertisementToProductItem(ad, body);
-      if (!data.url || (!data.image?.length && !data.image_link)) {
-        return NextResponse.json(
-          { error: 'Advertisement must have destinationUrl and at least one image' },
-          { status: 400 }
-        );
-      }
-      requests = [{ method: 'CREATE', data }];
-    } else if (Array.isArray(body.products) && body.products.length > 0) {
+    if (Array.isArray(body.products) && body.products.length > 0) {
       const currency = (body.currency || 'USD').trim().toUpperCase();
       requests = body.products.map((p) => {
         const id = (p.retailer_id || p.id || `prod_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`).toString().substring(0, 100);
@@ -112,9 +128,9 @@ export async function POST(request, { params }) {
           method: 'CREATE',
           data: {
             id,
-            name: (p.name || '').substring(0, 100),
+            title: (p.name || p.title || '').substring(0, 100),
             description: (p.description || '').substring(0, 5000),
-            url: p.url || '',
+            link: p.url || p.link || '',
             image: imageUrl ? [{ url: imageUrl }] : undefined,
             image_link: imageUrl || undefined,
             price: priceStr,
@@ -133,9 +149,9 @@ export async function POST(request, { params }) {
           method: 'CREATE',
           data: {
             id,
-            name: (body.name || '').substring(0, 100),
+            title: (body.name || body.title || '').substring(0, 100),
             description: (body.description || '').substring(0, 5000),
-            url: body.url,
+            link: body.url || body.link || '',
             image: imageUrl ? [{ url: imageUrl }] : undefined,
             image_link: imageUrl || undefined,
             price: `${Number(body.price).toFixed(2)} ${currency}`,
@@ -149,7 +165,7 @@ export async function POST(request, { params }) {
       return NextResponse.json(
         {
           error:
-            'Provide either advertisement_id, or products[] array, or single product fields: name, url, image_url, price',
+            'Provide products[] array or single product fields: name, url, image_url, price (Meta catalog only; no database save)',
         },
         { status: 400 }
       );

@@ -81,62 +81,82 @@ export async function POST(request) {
     const {
       name,
       advertisement,
-      adAccounts, // New: array of { platform, adAccount }
-      platforms, // New: array of platform names
-      adAccount, // Legacy: single ad account
-      platform, // Legacy: single platform
+      adAccounts,
+      platforms,
+      adAccount,
+      platform,
       objective,
       budget,
       targetAudience,
       startDate,
       endDate,
+      metaCatalogId,
+      metaProductRetailerId,
+      catalogLandingUrl,
     } = body;
 
-    if (
-      !name ||
-      !advertisement ||
-      !objective ||
-      !budget ||
-      !startDate
-    ) {
+    const selectedPlatforms = platforms || (platform ? [platform] : []);
+    const selectedAdAccounts = adAccounts || (adAccount ? [{ platform: platform || 'meta', adAccount }] : []);
+
+    const isCatalogCampaign = metaCatalogId && metaProductRetailerId;
+
+    if (!name || !objective || !budget || !startDate) {
       return NextResponse.json(
-        { error: 'Missing required fields' },
+        { error: 'Missing required fields: name, objective, budget, startDate' },
         { status: 400 }
       );
     }
-
-    // Support both new multi-platform and legacy single-platform formats
-    const selectedPlatforms = platforms || (platform ? [platform] : []);
-    const selectedAdAccounts = adAccounts || (adAccount ? [{ platform, adAccount }] : []);
-
+    if (!isCatalogCampaign && !advertisement) {
+      return NextResponse.json(
+        { error: 'Provide advertisement (or metaCatalogId + metaProductRetailerId for Meta catalog campaign)' },
+        { status: 400 }
+      );
+    }
     if (selectedPlatforms.length === 0) {
       return NextResponse.json(
         { error: 'At least one platform must be selected' },
         { status: 400 }
       );
     }
-
-    // Validate advertisement asset
-    const Advertisement = (await import('../../../models/Advertisement.js')).default;
-    const adAsset = await Advertisement.findById(advertisement);
-    if (!adAsset) {
-      return NextResponse.json(
-        { error: 'Advertisement not found' },
-        { status: 404 }
-      );
+    if (isCatalogCampaign) {
+      if (!selectedPlatforms.includes('meta')) {
+        return NextResponse.json(
+          { error: 'Meta catalog campaigns require platform Meta' },
+          { status: 400 }
+        );
+      }
+      if (selectedAdAccounts.length === 0 || !selectedAdAccounts.some((a) => a.platform === 'meta')) {
+        return NextResponse.json(
+          { error: 'Select a Meta ad account with a catalog connected' },
+          { status: 400 }
+        );
+      }
+    } else {
+      const Advertisement = (await import('../../../models/Advertisement.js')).default;
+      const adAsset = await Advertisement.findById(advertisement);
+      if (!adAsset) {
+        return NextResponse.json(
+          { error: 'Advertisement not found' },
+          { status: 404 }
+        );
+      }
     }
 
-    // Validate asset compatibility with selected platforms
     const { validateAssetForPlatforms } = await import('../../../lib/platforms/assetValidator.js');
-    const validation = validateAssetForPlatforms(adAsset, selectedPlatforms);
+    let validation = { compatible: [], incompatible: [] };
+    if (isCatalogCampaign) {
+      validation = { compatible: ['meta'], incompatible: [] };
+    } else {
+      const Advertisement = (await import('../../../models/Advertisement.js')).default;
+      const adAsset = await Advertisement.findById(advertisement);
+      validation = validateAssetForPlatforms(adAsset, selectedPlatforms);
+    }
 
-    // Create campaign
     const campaign = new Campaign({
       name,
-      advertisement,
+      advertisement: isCatalogCampaign ? undefined : advertisement,
       platforms: selectedPlatforms,
       adAccounts: selectedAdAccounts,
-      // Legacy support
       platform: selectedPlatforms[0],
       adAccount: selectedAdAccounts[0]?.adAccount,
       objective,
@@ -146,6 +166,11 @@ export async function POST(request) {
       endDate: endDate ? new Date(endDate) : null,
       status: 'draft',
       createdBy: userId,
+      ...(isCatalogCampaign && {
+        metaCatalogId: String(metaCatalogId).trim(),
+        metaProductRetailerId: String(metaProductRetailerId).trim(),
+        catalogLandingUrl: catalogLandingUrl ? String(catalogLandingUrl).trim() : undefined,
+      }),
     });
 
     await campaign.save();
@@ -153,7 +178,7 @@ export async function POST(request) {
     const populatedCampaign = await Campaign.findById(campaign._id)
       .populate('advertisement', 'title description images videos')
       .populate('adAccounts.adAccount', 'accountName platform')
-      .populate('adAccount', 'accountName platform'); // Legacy
+      .populate('adAccount', 'accountName platform');
 
     return NextResponse.json(
       {

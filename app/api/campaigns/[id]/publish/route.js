@@ -131,6 +131,9 @@ export async function POST(request, { params }) {
       targetAudience: campaign.targetAudience,
       startDate: campaign.startDate,
       endDate: campaign.endDate,
+      metaCatalogId: campaign.metaCatalogId || undefined,
+      metaProductRetailerId: campaign.metaProductRetailerId || undefined,
+      catalogLandingUrl: campaign.catalogLandingUrl || undefined,
     };
 
     const executionResults = await executeMultiPlatformCampaign(

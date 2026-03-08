@@ -5,93 +5,76 @@ import Link from 'next/link';
 
 export default function CampaignsPage() {
   const [campaigns, setCampaigns] = useState([]);
+  const [adAccountId, setAdAccountId] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     fetchCampaigns();
   }, []);
 
   const fetchCampaigns = async () => {
+    setError('');
     try {
-      const response = await fetch('/api/campaigns');
-      const data = await response.json();
-
-      if (response.ok) {
-        setCampaigns(data.campaigns || []);
+      const accountsRes = await fetch('/api/ad-accounts');
+      const accountsData = await accountsRes.json();
+      if (!accountsRes.ok) {
+        setError(accountsData.error || 'Failed to load ad accounts');
+        setLoading(false);
+        return;
       }
+      const meta = (accountsData.adAccounts || []).find((acc) => acc.platform === 'meta' && acc.metaCatalogId);
+      if (!meta) {
+        setCampaigns([]);
+        setAdAccountId(null);
+        setLoading(false);
+        return;
+      }
+      const campaignsRes = await fetch(`/api/ad-accounts/${meta._id}/campaigns`);
+      const campaignsData = await campaignsRes.json();
+      if (!campaignsRes.ok) {
+        setError(campaignsData.error || 'Failed to load campaigns from Meta');
+        setCampaigns([]);
+        setLoading(false);
+        return;
+      }
+      setCampaigns(campaignsData.campaigns || []);
+      setAdAccountId(campaignsData.adAccountId || meta._id);
     } catch (err) {
       console.error('Error fetching campaigns:', err);
+      setError('Failed to load campaigns');
+      setCampaigns([]);
     } finally {
       setLoading(false);
     }
   };
 
-  const handlePublish = async (campaignId) => {
-    if (!confirm('Publish this campaign to all selected platforms?')) {
-      return;
-    }
+  const getStatusColor = (status) => {
+    const s = (status || '').toLowerCase();
+    if (s === 'active') return 'bg-green-100 text-green-800';
+    if (s === 'paused' || s === 'deleted') return 'bg-yellow-100 text-yellow-800';
+    if (s === 'archived' || s === 'completed') return 'bg-blue-100 text-blue-800';
+    return 'bg-gray-100 text-gray-800';
+  };
 
-    try {
-      const response = await fetch(`/api/campaigns/${campaignId}/publish`, {
-        method: 'POST',
-      });
-
-      const data = await response.json();
-
-      if (!response.ok) {
-        alert(data.error || 'Failed to publish campaign');
-        return;
-      }
-
-      // Show detailed results
-      const { execution } = data;
-      let message = `Campaign published!\n\n`;
-      message += `Success: ${execution.success}\n`;
-      message += `Failed: ${execution.failed}\n`;
-      message += `Skipped: ${execution.skipped}\n\n`;
-      
-      if (execution.results.failed.length > 0) {
-        message += `Failed platforms:\n`;
-        execution.results.failed.forEach((r) => {
-          message += `- ${r.platform}: ${r.error}\n`;
-        });
-      }
-      
-      if (execution.results.skipped.length > 0) {
-        message += `\nSkipped platforms:\n`;
-        execution.results.skipped.forEach((r) => {
-          message += `- ${r.platform}: ${r.reason}\n`;
-        });
-      }
-
-      alert(message);
-      fetchCampaigns();
-    } catch (err) {
-      alert('An error occurred');
-    }
+  const formatBudget = (c) => {
+    const daily = c.daily_budget != null ? Number(c.daily_budget) / 100 : null;
+    const lifetime = c.lifetime_budget != null ? Number(c.lifetime_budget) / 100 : null;
+    if (daily != null) return `$${daily.toFixed(2)}/day`;
+    if (lifetime != null) return `$${lifetime.toFixed(2)} total`;
+    return '—';
   };
 
   if (loading) {
-    return <div className="text-center py-12">Loading campaigns...</div>;
+    return <div className="text-center py-12">Loading campaigns from Meta...</div>;
   }
-
-  const getStatusColor = (status) => {
-    const colors = {
-      draft: 'bg-gray-100 text-gray-800',
-      active: 'bg-green-100 text-green-800',
-      paused: 'bg-yellow-100 text-yellow-800',
-      completed: 'bg-blue-100 text-blue-800',
-      archived: 'bg-red-100 text-red-800',
-    };
-    return colors[status] || colors.draft;
-  };
 
   return (
     <div>
       <div className="flex justify-between items-center mb-6">
         <div>
           <h1 className="text-3xl font-bold text-gray-900">Campaigns</h1>
-          <p className="text-gray-600 mt-2">Manage your advertising campaigns</p>
+          <p className="text-gray-600 mt-2">Campaigns from your Meta ad account (Meta API only)</p>
         </div>
         <Link
           href="/dashboard/campaigns/new"
@@ -101,9 +84,15 @@ export default function CampaignsPage() {
         </Link>
       </div>
 
+      {error && (
+        <div className="mb-4 p-3 bg-amber-50 border border-amber-200 text-amber-800 rounded">
+          {error}
+        </div>
+      )}
+
       {campaigns.length === 0 ? (
         <div className="bg-white rounded-lg shadow p-12 text-center">
-          <p className="text-gray-600 mb-4">No campaigns yet</p>
+          <p className="text-gray-600 mb-4">No campaigns yet. Create one to run ads on Meta.</p>
           <Link
             href="/dashboard/campaigns/new"
             className="text-indigo-600 hover:text-indigo-700 font-medium"
@@ -118,9 +107,6 @@ export default function CampaignsPage() {
               <tr>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Name
-                </th>
-                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
-                  Platforms
                 </th>
                 <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
                   Objective
@@ -138,73 +124,26 @@ export default function CampaignsPage() {
             </thead>
             <tbody className="bg-white divide-y divide-gray-200">
               {campaigns.map((campaign) => (
-                <tr key={campaign._id}>
+                <tr key={campaign.id}>
                   <td className="px-6 py-4 whitespace-nowrap">
                     <div className="text-sm font-medium text-gray-900">{campaign.name}</div>
-                    <div className="text-sm text-gray-500">
-                      {campaign.advertisement?.title}
-                    </div>
-                  </td>
-                  <td className="px-6 py-4">
-                    <div className="flex flex-wrap gap-1">
-                      {/* Multi-platform campaigns */}
-                      {campaign.platforms && campaign.platforms.length > 0 ? (
-                        campaign.platforms.map((platform) => {
-                          const platformCampaign = campaign.platformCampaigns?.find(
-                            (pc) => pc.platform === platform
-                          );
-                          const status = platformCampaign?.status || 'pending';
-                          
-                          let statusColor = 'bg-gray-100 text-gray-800';
-                          if (status === 'success') statusColor = 'bg-green-100 text-green-800';
-                          if (status === 'failed') statusColor = 'bg-red-100 text-red-800';
-                          if (status === 'skipped') statusColor = 'bg-yellow-100 text-yellow-800';
-                          
-                          return (
-                            <span
-                              key={platform}
-                              className={`px-2 py-1 text-xs font-medium rounded ${statusColor}`}
-                              title={platformCampaign?.failureReason || status}
-                            >
-                              {platform}
-                              {status === 'success' && ' ✓'}
-                              {status === 'failed' && ' ✗'}
-                              {status === 'skipped' && ' ⊘'}
-                            </span>
-                          );
-                        })
-                      ) : (
-                        /* Legacy single-platform */
-                        <span className="px-2 py-1 text-xs font-medium rounded bg-indigo-100 text-indigo-800">
-                          {campaign.platform}
-                        </span>
-                      )}
-                    </div>
+                    <div className="text-xs text-gray-500">{campaign.id}</div>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    {campaign.objective}
+                    {campaign.objective || '—'}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`px-2 py-1 text-xs font-medium rounded ${getStatusColor(campaign.status)}`}>
-                      {campaign.status}
+                    <span className={`px-2 py-1 text-xs font-medium rounded ${getStatusColor(campaign.effective_status || campaign.status)}`}>
+                      {campaign.effective_status || campaign.status || '—'}
                     </span>
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
-                    ${campaign.budget?.daily || campaign.budget?.lifetime || 0} /{' '}
-                    {campaign.budget?.budgetType}
+                    {formatBudget(campaign)}
                   </td>
                   <td className="px-6 py-4 whitespace-nowrap text-sm font-medium">
-                    {campaign.status === 'draft' && (
-                      <button
-                        onClick={() => handlePublish(campaign._id)}
-                        className="text-indigo-600 hover:text-indigo-900 mr-4"
-                      >
-                        Publish
-                      </button>
-                    )}
                     <Link
-                      href={`/dashboard/campaigns/${campaign._id}`}
-                      className="text-gray-600 hover:text-gray-900"
+                      href={`/dashboard/campaigns/${campaign.id}${adAccountId ? `?ad_account_id=${adAccountId}` : ''}`}
+                      className="text-indigo-600 hover:text-indigo-900"
                     >
                       View
                     </Link>
@@ -218,4 +157,3 @@ export default function CampaignsPage() {
     </div>
   );
 }
-
