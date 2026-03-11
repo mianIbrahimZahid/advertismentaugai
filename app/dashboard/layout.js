@@ -53,6 +53,7 @@ export default function DashboardLayout({ children }) {
     { href: '/dashboard/advertisements', label: 'Advertisements', icon: '📢' },
     { href: '/dashboard/campaigns', label: 'Campaigns', icon: '🎯' },
     { href: '/dashboard/analytics', label: 'Analytics', icon: '📈' },
+    { href: '/dashboard/ads-analytics', label: 'Ads Analytics', icon: '📉' },
     { href: '/dashboard/connections', label: 'Ad Accounts', icon: '🔗' },
   ];
 

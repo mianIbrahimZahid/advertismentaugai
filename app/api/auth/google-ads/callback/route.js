@@ -72,9 +72,8 @@ export async function GET(request) {
 
     await connectDB();
 
-    // Get Google Ads account ID (need to fetch from Google Ads API)
-    // For now, use a placeholder - in production, fetch actual account ID
-    let googleAdsAccountId = userInfo.id || 'default';
+    // Resolve Google Ads customer ID from API when available; otherwise use Google user id for account linkage.
+    let googleAdsAccountId = userInfo.id;
     
     // Try to get customer ID from Google Ads API
     try {
@@ -97,7 +96,12 @@ export async function GET(request) {
       }
     } catch (error) {
       console.error('Error fetching Google Ads account ID:', error);
-      // Continue with default account ID
+    }
+
+    if (!googleAdsAccountId) {
+      return NextResponse.redirect(
+        new URL('/dashboard/connections?error=google_ads_account_id_required', request.url)
+      );
     }
 
     // Store encrypted tokens
