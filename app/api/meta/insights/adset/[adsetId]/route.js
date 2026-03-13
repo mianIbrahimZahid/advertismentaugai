@@ -18,6 +18,7 @@ async function getMetaContext(adAccountId, request) {
   const adAccount = await AdAccount.findById(adAccountId);
   if (!adAccount || adAccount.platform !== 'meta') {
     return { error: NextResponse.json({ error: 'Meta ad account not found' }, { status: 404 }) };
+  }
   if (adAccount.connectedBy.toString() !== decoded.userId) {
     return { error: NextResponse.json({ error: 'Access denied' }, { status: 403 }) };
   }
@@ -37,7 +38,7 @@ async function getMetaContext(adAccountId, request) {
 
 export async function GET(request, { params }) {
   try {
-    const { adsetId } = await params;
+    const { adsetId } = params;
     const { searchParams } = new URL(request.url);
     const adAccountId = searchParams.get('adAccountId');
     if (!adsetId) return NextResponse.json({ error: 'Ad set ID is required' }, { status: 400 });
