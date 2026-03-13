@@ -1,0 +1,17 @@
+# Copy these into your e-commerce project's .env (or equivalent).
+# Replace placeholder values with your real keys. Never commit real secrets.
+
+# ========== Meta (Facebook) Marketing API ==========
+META_ADS_APP_ID=your_meta_app_id
+META_ADS_APP_SECRET=your_meta_app_secret
+META_ADS_REDIRECT_URI=https://yourdomain.com/api/auth/meta-ads/callback
+META_ADS_API_VERSION=v24.0
+
+# ========== Auth & token storage ==========
+JWT_SECRET=your_jwt_secret_at_least_32_characters_long
+ENCRYPTION_KEY=your_32_byte_hex_key_for_encrypting_meta_tokens
+
+# Notes:
+# - META_ADS_APP_ID / META_ADS_APP_SECRET: from developers.facebook.com → Your App → Settings → Basic
+# - META_ADS_REDIRECT_URI: must match "Valid OAuth Redirect URIs" in Meta app (e.g. https://yourdomain.com/api/auth/meta-ads/callback)
+# - ENCRYPTION_KEY: 32 bytes in hex (64 hex chars), e.g. openssl rand -hex 32
